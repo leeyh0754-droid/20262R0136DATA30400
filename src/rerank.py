@@ -229,6 +229,8 @@ print("feature importance (gain):", [(n, round(float(v), 1)) for n, v in imp])
 T = build("test")
 st = final.predict(T["X"])
 top = topk_from_scores(T, st, 10)
+_mt = memory_for(D, "test")
+print(f"[sanity] test top-1 that are training products: {np.mean([x in _mt for x in top[:, 0]]):.3f} (expected ~0.35-0.45)")
 write_submission([q["query_id"] for q in T["qs"]], [[D["item_ids"][j] for j in row] for row in top],
                  f"{W}/submissions/{args.out_name}.csv")
 write_submission([q["query_id"] for q in T["qs"]],

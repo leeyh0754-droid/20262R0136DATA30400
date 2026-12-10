@@ -29,7 +29,8 @@ catalog ────┬─> BM25 index / dense index    │
 | 4 | `src/category.py` | text classification, limited labels / self-training, category taxonomy |
 | 5 | `src/rerank.py` | multi-stage ranking, LambdaRank, hybrid fusion (RRF / interpolation) |
 | 6 | `train_dense.py --pseudo` | self-training with pseudo-labelled test queries (optional, `SELF_TRAIN=1`; no gain) |
-| 7 | `src/cross_encoder.py` | cross-encoder re-ranking of the stage-1 top-30 + 2nd LambdaRank |
+| 7 | `src/cross_encoder.py` | cross-encoder re-ranking of the stage-1 top-50 + 2nd LambdaRank |
+| 8 | `src/postprocess.py` | one-product-one-query post-processing (Sinkhorn-style, capacity 1 per product) |
 
 **Review memory.** About half of the test instances describe products that also appear in
 `train_gold.json` (verified on Kaggle: removing training products from the candidate pool halved
@@ -41,23 +42,48 @@ the queries simulate seen products (2 reviews go to memory, 3 remain as the quer
 
 ## Reproducing the results
 
+### 1. Repository layout
+```
+20262R0136DATA30400/
+├── data/                     # provided data (included in this repository)
+│   ├── catalog.json
+│   ├── train_gold.json
+│   ├── test_queries.json
+│   └── category_taxonomy.txt
+├── src/                      # all code (see the pipeline table above)
+├── run_all.sh                # runs the whole pipeline end-to-end
+├── sagemaker_run.ipynb       # same thing as a notebook (AWS SageMaker)
+└── requirements.txt
+```
+
+### 2. Environment
+* Python 3.10, one NVIDIA GPU with >= 16 GB memory (we used AWS SageMaker `ml.g6.2xlarge`, NVIDIA L4 24 GB).
+* `pip install -r requirements.txt`
+* Pre-trained checkpoints are downloaded automatically from Hugging Face on the first run.
+
+### 3. Run
 ```bash
 git clone https://github.com/<YOUR_GITHUB_ID>/20262R0136DATA30400.git
 cd 20262R0136DATA30400
 pip install -r requirements.txt
-# put catalog.json, train_gold.json, test_queries.json, category_taxonomy.txt into ./data
-STUDENT_ID=<your id> bash run_all.sh
+STUDENT_ID=2024320377 bash run_all.sh
 ```
+The final submission is written to `2024320377_final.csv` in the repository root (identical to
+`work_v2/submissions/sub_ce.csv`). Every intermediate submission used in the report table is in
+`work_v2/submissions/`. Total run time on one L4 GPU: about X h (fill in).
 
-The final file `<STUDENT_ID>_final.csv` is written to the repository root; every intermediate
-submission (BM25, zero-shot dense, fine-tuned dense, RRF, round 1 / round 2 re-ranker) is in
-`work/submissions/`.
+### 4. Exact reproduction with our trained models (optional, skips GPU training)
+GPU training can differ very slightly between runs. To reproduce our Kaggle score exactly,
+download our fine-tuned models and put them in `work_v2/` before running `run_all.sh`;
+steps whose outputs already exist are skipped automatically.
 
-* Hardware used: AWS SageMaker ml.g6.2xlarge (1x NVIDIA L4 24GB). Total run time ≈ X h (fill in).
-* On SageMaker, open `sagemaker_run.ipynb` (kernel `conda_pytorch`) and run the cells in order.
-* `run_all.sh` skips steps whose outputs already exist; use `FORCE=1 bash run_all.sh` for a clean run.
-* All seeds are fixed to 42 (`src/common.py::set_seed`); LightGBM runs with `deterministic=True`.
-* Fine-tuned checkpoints (`work/biencoder_ft`, `work/biencoder_ft2`): <Google Drive link>.
+* `work_v2/biencoder_ft/` : <Google Drive link>
+* `work_v2/ce_model/`     : <Google Drive link>
+
+### 5. Reproducibility notes
+* All random seeds are fixed to 42 (`src/common.py::set_seed`); cuDNN is set to deterministic mode;
+  LightGBM runs with `deterministic=True`.
+* `run_all.sh` skips steps whose outputs exist; `FORCE=1 bash run_all.sh` re-runs everything.
 
 ## Models and data
 
@@ -75,5 +101,6 @@ submission (BM25, zero-shot dense, fine-tuned dense, RRF, round 1 / round 2 re-r
 | Hybrid RRF | | |
 | BM25 + memory + category + LambdaRank (CPU only) | 0.5067 | |
 | + LambdaRank re-ranker | 0.6414 (test-like) | 0.62654 |
-| + cross-encoder | | |
+| + cross-encoder (MiniLM-L-12, top-50, no review memory in CE input) | 0.6629 (test-like) | 0.67448 |
+| + one-product-one-query post-processing | - | 0.68899 |
 | + self-training round | | |

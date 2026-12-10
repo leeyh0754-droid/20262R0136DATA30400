@@ -36,6 +36,10 @@ ap.add_argument("--pair_weight", type=float, default=1.0,
                 help="weight of the review-group <-> review-group contrastive loss (0 = off). "
                      "Each training instance's reviews are split 2/3; the two halves are a positive pair, "
                      "which teaches the encoder to match new reviews to the known reviews of a product.")
+ap.add_argument("--train_seen_mem", type=int, default=1,
+                help="1 = also train on the memory reviews of held-out 'seen' products, so that held-out seen "
+                     "products are products the model was trained on - exactly like test products that also "
+                     "appear in train_gold (prevents a 'trained product = negative' bias in the re-rankers)")
 ap.add_argument("--pseudo", default="", help="json file from rerank.py for self-training")
 ap.add_argument("--n_eval", type=int, default=0, help="#held-out queries for per-epoch eval (0=all)")
 ap.add_argument("--grad_ckpt", type=int, default=0)
@@ -52,6 +56,14 @@ qs, gold, _, _ = split_view(D, "dense_train")
 bm = np.load(f"{W}/bm25_dense_train.npz")["idx"]
 for q, g, cand in zip(qs, gold, bm):
     examples.append((q["reviews"], int(g), [int(c) for c in cand[:args.hard_range] if c != g]))
+if args.train_seen_mem:
+    lq, lg, _, _ = split_view(D, "ltr")
+    bm_l = np.load(f"{W}/bm25_ltr.npz")["idx"]
+    n0 = len(examples)
+    for i in np.where(D["ltr_seen"])[0]:
+        g = int(lg[i])
+        examples.append((D["mem_eval"][g], g, [int(c) for c in bm_l[i][:args.hard_range] if c != g]))
+    print(f"added {len(examples) - n0} held-out seen-product memory queries")
 if args.pseudo:
     pseudo = json.load(open(args.pseudo))
     bm_t = np.load(f"{W}/bm25_test.npz")["idx"]

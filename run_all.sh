@@ -7,10 +7,12 @@ set -euo pipefail
 STUDENT_ID="${STUDENT_ID:-20XXXXXXXX}"                              # <- your student ID
 MODEL="${MODEL:-sentence-transformers/msmarco-distilbert-cos-v5}"   # MS MARCO only (no Amazon data)
 DATA="${DATA:-data}"
-WORK="${WORK:-work_v2}"                                            # v2 = no exclusion + review memory
+WORK="${WORK:-work_v3}"                                            # v3 = v2 + training on held-out seen-product memory
 SELF_TRAIN="${SELF_TRAIN:-0}"                                       # 1 = 2nd round with pseudo-labels (gave no gain)
-CE_MODEL="${CE_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}"       # MS MARCO only
+CE_MODEL="${CE_MODEL:-cross-encoder/ms-marco-MiniLM-L-12-v2}"      # MS MARCO only
+CE_TOPK="${CE_TOPK:-50}"
 CE_EPOCHS="${CE_EPOCHS:-2}"
+CE_NMEM="${CE_NMEM:-0}"                                            # 0 = no known reviews in the CE input (avoids train-product bias)
 EPOCHS="${EPOCHS:-3}"
 BS="${BS:-32}"
 N_LTR="${N_LTR:-3000}"                                              # held-out split size
@@ -58,12 +60,15 @@ fi
 
 STAGE1="$(basename "$FINAL" .csv)"
 step "7a. cross-encoder fine-tuning" "$WORK/ce_model/DONE" \
-  python src/cross_encoder.py --work_dir "$WORK" --do train --model "$CE_MODEL" --epochs "$CE_EPOCHS" --stage1 "$STAGE1"
+  python src/cross_encoder.py --work_dir "$WORK" --do train --model "$CE_MODEL" --epochs "$CE_EPOCHS" --stage1 "$STAGE1" --n_mem "$CE_NMEM"
 step "7b. cross-encoder scoring" "$WORK/ce_${STAGE1}_test.npy" \
-  python src/cross_encoder.py --work_dir "$WORK" --do score --stage1 "$STAGE1"
-step "7c. stage-1 + cross-encoder LambdaRank" "$WORK/submissions/sub_ce.csv" \
-  python src/cross_encoder.py --work_dir "$WORK" --do combine --stage1 "$STAGE1" --out_name sub_ce
-FINAL="$WORK/submissions/sub_ce.csv"
+  python src/cross_encoder.py --work_dir "$WORK" --do score --stage1 "$STAGE1" --topk "$CE_TOPK" --n_mem "$CE_NMEM"
+step "7c. stage-1 + cross-encoder LambdaRank" "$WORK/final_sub_ce_test.npz" \
+  python src/cross_encoder.py --work_dir "$WORK" --do combine --stage1 "$STAGE1" --topk "$CE_TOPK" --out_name sub_ce
+step "8. one-product-one-query post-processing" "$WORK/submissions/sub_final_pp.csv" \
+  python src/postprocess.py --work_dir "$WORK" --scores "$WORK/final_sub_ce_test.npz" \
+         --ltr_scores "$WORK/final_sub_ce_ltr.npz" --temp 0.5 --alpha 2 --iters 5 --out_name sub_final_pp
+FINAL="$WORK/submissions/sub_final_pp.csv"
 
 cp "$FINAL" "${STUDENT_ID}_final.csv"
 echo "Final submission -> ${STUDENT_ID}_final.csv"
